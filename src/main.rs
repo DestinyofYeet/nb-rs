@@ -235,6 +235,11 @@ pub fn main() -> anyhow::Result<()> {
                         }
                     };
 
+                    // Pull before creating, as creating the note pushes it.
+                    if config.sync {
+                        notebook = nb.pull_or_warn(&notebook)?;
+                    }
+
                     let title = CustomType::<String>::new("Title for the new note:").prompt()?;
 
                     if !Confirm::new(&format!(
@@ -258,11 +263,13 @@ pub fn main() -> anyhow::Result<()> {
                         notebook.get_name().blue()
                     );
 
+                    // Already pulled before creating the note.
                     nb.interactive_open_note_for_edit(
                         &notebook,
                         &note,
                         &config.editor_cmd,
                         config.sync,
+                        false,
                     )?;
                 }
 
@@ -294,6 +301,7 @@ pub fn main() -> anyhow::Result<()> {
                 &notebook,
                 &NoteFilename::new(note),
                 &config.editor_cmd,
+                config.sync,
                 config.sync,
             )?;
         }
@@ -489,6 +497,13 @@ pub fn main() -> anyhow::Result<()> {
                 SyncArgs::Full {} => {
                     println!("Fully syncing {}", notebook.get_name().blue());
                     nb.sync_manual(&notebook)?;
+
+                    println!("{}", "Done".green());
+                }
+
+                SyncArgs::Pull {} => {
+                    println!("Pulling {}", notebook.get_name().blue());
+                    nb.sync_pull(&notebook)?;
 
                     println!("{}", "Done".green());
                 }

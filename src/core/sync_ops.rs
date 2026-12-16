@@ -65,6 +65,16 @@ impl Nb {
         Ok(())
     }
 
+    pub fn sync_pull(&self, notebook: &Notebook) -> Result<(), NbError> {
+        let sync = notebook
+            .get_meta()
+            .get_sync_information()
+            .get_strategy(&*self.storage)?;
+        sync.sync_pull(notebook, &*self.storage)?;
+
+        Ok(())
+    }
+
     pub fn sync_import(
         &self,
         sync: Box<dyn SyncStrategy>,

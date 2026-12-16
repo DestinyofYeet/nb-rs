@@ -25,6 +25,12 @@ pub enum SyncArgs {
     Full {},
 
     #[command(
+        about = "Pull remote changes without pushing local ones",
+        override_usage = "nb-rs [OPTIONS] <NOTEBOOK> sync pull"
+    )]
+    Pull {},
+
+    #[command(
         about = "Import remote notebook",
         override_usage = "nb-rs [OPTIONS] <NOTEBOOK> sync import <KIND>"
     )]

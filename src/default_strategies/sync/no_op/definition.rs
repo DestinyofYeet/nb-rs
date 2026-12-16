@@ -57,6 +57,14 @@ impl SyncStrategy for NoopSync {
         Ok(())
     }
 
+    fn sync_pull(
+        &self,
+        _notebook: &crate::core::models::notebook::Notebook,
+        _storage: &dyn StorageStrategy,
+    ) -> Result<(), crate::core::sync_strategy::SyncError> {
+        Ok(())
+    }
+
     fn sync_import(
         &self,
         _notebook_path: &str,

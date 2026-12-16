@@ -40,6 +40,13 @@ pub trait SyncStrategy {
         hint: Option<String>,
     ) -> Result<(), SyncError>;
 
+    /// Pull remote changes into the notebook without pushing local ones
+    fn sync_pull(
+        &self,
+        notebook: &Notebook,
+        storage: &dyn StorageStrategy,
+    ) -> Result<(), SyncError>;
+
     /// Instanciate a Strategy from a metadata
     fn from_metadata(metadata: &SyncMetaInformation, storage: &dyn StorageStrategy) -> Self
     where

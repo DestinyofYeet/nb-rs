@@ -9,6 +9,7 @@ use crate::core::{
     Nb, NbError,
     models::{note_path::NoteFilename, notebook::Notebook},
     storage_strategy::StorageStrategy,
+    sync_strategy::SyncError,
 };
 
 impl Nb {
@@ -24,13 +25,52 @@ impl Nb {
         &*self.storage
     }
 
+    /// Pulls remote changes into `notebook` and returns the notebook re-read
+    /// from storage, as the pull may have changed its meta-information.
+    ///
+    /// A failed pull (e.g. while offline) only prints a warning and returns
+    /// the local state, so that working on the notebook is still possible.
+    /// Errors that need manual intervention are returned instead.
+    pub fn pull_or_warn(&self, notebook: &Notebook) -> Result<Notebook, anyhow::Error> {
+        match self.sync_pull(notebook) {
+            Ok(()) => {}
+            Err(e @ NbError::Sync(SyncError::NeedsIntervention(_))) => return Err(e.into()),
+            Err(e) => {
+                eprintln!(
+                    "{} Failed to pull remote changes, using the local state: {e}",
+                    "Warning:".yellow()
+                );
+                return Ok(notebook.clone());
+            }
+        }
+
+        self.get_notebook(notebook.get_name())?.ok_or_else(|| {
+            anyhow::format_err!(
+                "Notebook {} disappeared after pulling",
+                notebook.get_name().blue()
+            )
+        })
+    }
+
+    /// Opens a note in `editor` and saves (and syncs, if `do_sync`) it if it
+    /// changed. If `pull` is set, remote changes are pulled first.
     pub fn interactive_open_note_for_edit(
         &self,
         notebook: &Notebook,
         note_search: &NoteFilename,
         editor: &str,
         do_sync: bool,
+        pull: bool,
     ) -> Result<(), anyhow::Error> {
+        // Pull remote changes first, so the note is edited in its latest state.
+        let pulled_notebook;
+        let notebook = if pull {
+            pulled_notebook = self.pull_or_warn(notebook)?;
+            &pulled_notebook
+        } else {
+            notebook
+        };
+
         let note = match self.get_note(notebook, note_search)? {
             Some(note) => note,
             None => {

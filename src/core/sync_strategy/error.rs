@@ -14,6 +14,11 @@ pub enum SyncError {
     #[error("Failed to sync: {0}")]
     Sync(String),
 
+    /// The notebook is in a state that needs manual intervention, e.g. an
+    /// unfinished merge. Working on the notebook must not continue.
+    #[error("Sync needs manual intervention: {0}")]
+    NeedsIntervention(String),
+
     #[error("Failed to import: {0}")]
     Import(String),
 }

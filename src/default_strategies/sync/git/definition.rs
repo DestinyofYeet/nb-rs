@@ -76,6 +76,104 @@ impl GitSync {
         Ok(())
     }
 
+    /// Returns the git command of the operation left unfinished in the
+    /// repository at `path`, if one is in progress.
+    fn unfinished_operation(path: &str) -> Option<&'static str> {
+        let git_dir = PathBuf::from(path).join(".git");
+
+        if git_dir.join("MERGE_HEAD").exists() {
+            Some("merge")
+        } else if git_dir.join("rebase-merge").exists() {
+            Some("rebase")
+        } else if git_dir.join("rebase-apply").exists() {
+            // Used by both `git rebase` and `git am`.
+            if git_dir.join("rebase-apply").join("applying").exists() {
+                Some("am")
+            } else {
+                Some("rebase")
+            }
+        } else if git_dir.join("CHERRY_PICK_HEAD").exists() {
+            Some("cherry-pick")
+        } else if git_dir.join("REVERT_HEAD").exists() {
+            Some("revert")
+        } else if git_dir.join("sequencer").exists() {
+            // A multi-commit cherry-pick or revert that is partly done. The
+            // todo list names the kind of each remaining step.
+            let todo = std::fs::read_to_string(git_dir.join("sequencer").join("todo"));
+            match todo.as_deref().map(|todo| todo.split_whitespace().next()) {
+                Ok(Some("revert")) => Some("revert"),
+                _ => Some("cherry-pick"),
+            }
+        } else {
+            None
+        }
+    }
+
+    /// Whether the index of the repository at `path` has unresolved conflicts,
+    /// e.g. from a conflicted `git stash pop`.
+    fn has_unmerged_files(path: &str) -> Result<bool, SyncError> {
+        let output = Command::new("git")
+            .args(["ls-files", "--unmerged"])
+            .current_dir(path)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| SyncError::Sync(format!("Failed to get process output: {e}")))?;
+
+        if !output.status.success() {
+            return Err(SyncError::Sync(format!(
+                "Failed to check for unresolved conflicts:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            )));
+        }
+
+        Ok(!output.stdout.is_empty())
+    }
+
+    /// Runs `git pull` in the repository at `path`.
+    ///
+    /// Refuses to pull while a merge or rebase is in progress, so a manual
+    /// conflict resolution is never touched. If the pull itself fails with
+    /// conflicts, the merge or rebase it started is aborted, so the notebook
+    /// stays in its local state without conflict markers.
+    fn pull(&self, path: &str) -> Result<(), SyncError> {
+        if let Some(operation) = Self::unfinished_operation(path) {
+            return Err(SyncError::NeedsIntervention(format!(
+                "A git {operation} is in progress in {path}. Finish or abort it first."
+            )));
+        }
+
+        if Self::has_unmerged_files(path)? {
+            return Err(SyncError::NeedsIntervention(format!(
+                "There are unresolved conflicts in {path}. Resolve them first."
+            )));
+        }
+
+        let Err(pull_error) = self.run_git_command(GitCommand::new(path, &["pull"])) else {
+            return Ok(());
+        };
+
+        let Some(operation) = Self::unfinished_operation(path) else {
+            return Err(pull_error);
+        };
+
+        debug!("Pull left an unfinished {operation}, aborting it");
+
+        if let Err(abort_error) =
+            self.run_git_command(GitCommand::new(path, &[operation, "--abort"]))
+        {
+            return Err(SyncError::NeedsIntervention(format!(
+                "Pulling left an unfinished git {operation} in {path}, and aborting it failed. \
+                 Resolve it manually.\n{pull_error}\n{abort_error}"
+            )));
+        }
+
+        Err(SyncError::Sync(format!(
+            "Pulling caused conflicts, so the git {operation} was aborted and the notebook \
+             is unchanged. Syncing will fail until it is reconciled with the remote \
+             manually, e.g. with git pull in {path}.\n{pull_error}"
+        )))
+    }
+
     fn collect_all_files_in_notebook(
         &self,
         notebook: &Notebook,
@@ -322,12 +420,20 @@ impl SyncStrategy for GitSync {
 
         let msg = format!("[nb-rs] {}", hint.unwrap_or("Full sync".to_string()));
 
-        self.run_git_command(GitCommand::new(path, &["pull"]))?;
+        self.pull(path)?;
         self.run_git_command(GitCommand::new(path, &args))?;
         self.run_git_command(GitCommand::new(path, &["commit", "-m", &msg]).set_failable(true))?;
         self.run_git_command(GitCommand::new(path, &["push"]))?;
 
         Ok(())
+    }
+
+    fn sync_pull(
+        &self,
+        notebook: &crate::core::models::notebook::Notebook,
+        _storage: &dyn StorageStrategy,
+    ) -> Result<(), SyncError> {
+        self.pull(notebook.get_path())
     }
 
     fn sync_import(
