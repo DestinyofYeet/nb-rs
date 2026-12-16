@@ -78,12 +78,18 @@ pub fn main() -> anyhow::Result<()> {
 
     let nb = Nb::new(FileStorage::new(config.data_dir)?);
 
+    let notebook_arg = args.get_notebook().cloned();
+
+    let require_notebook = || match &notebook_arg {
+        Some(notebook) => Ok(notebook.clone()),
+        None => Err(anyhow::format_err!(
+            "A notebook has to be provided: nb-rs <notebook> <command> or nb-rs -b <notebook> <command>"
+        )),
+    };
+
     match args.action {
-        ActionArgs::Create { notebook, note } => {
-            let notebook = match notebook {
-                Some(nb) => nb,
-                None => return Err(anyhow::format_err!("A notebook has to be provided.")),
-            };
+        ActionArgs::Create { note } => {
+            let notebook = require_notebook()?;
 
             match note {
                 Some(note) => {
@@ -141,7 +147,8 @@ pub fn main() -> anyhow::Result<()> {
             }
         }
 
-        ActionArgs::Open { notebook, note } => {
+        ActionArgs::Open { note } => {
+            let notebook = require_notebook()?;
             let notebook = match nb.get_notebook(&notebook)? {
                 Some(value) => value,
                 None => {
@@ -160,7 +167,7 @@ pub fn main() -> anyhow::Result<()> {
             )?;
         }
 
-        ActionArgs::List { notebook } => match notebook {
+        ActionArgs::List {} => match notebook_arg.clone() {
             None => {
                 let notebooks = nb.list_notebooks()?;
                 match notebooks.len() {
@@ -212,7 +219,8 @@ pub fn main() -> anyhow::Result<()> {
             }
         },
 
-        ActionArgs::Delete { notebook, note } => {
+        ActionArgs::Delete { note } => {
+            let notebook = require_notebook()?;
             let mut notebook = match nb.get_notebook(&notebook)? {
                 Some(value) => value,
                 None => {
@@ -273,7 +281,8 @@ pub fn main() -> anyhow::Result<()> {
             }
         }
 
-        ActionArgs::Sync { notebook, action } => {
+        ActionArgs::Sync { action } => {
+            let notebook = require_notebook()?;
             let mut notebook = match nb.get_notebook(&notebook)? {
                 Some(value) => value,
                 None => {
@@ -392,7 +401,8 @@ pub fn main() -> anyhow::Result<()> {
             }
         }
 
-        ActionArgs::Modify { notebook, action } => {
+        ActionArgs::Modify { action } => {
+            let notebook = require_notebook()?;
             let mut notebook = match nb.get_notebook(&notebook)? {
                 Some(value) => value,
                 None => {
@@ -466,23 +476,15 @@ pub fn main() -> anyhow::Result<()> {
                     }
                 },
                 ModifyArgs::Tags { note } => {
-                    let mut note = match note {
-                        Some(note) => {
-                            let note = NoteFilename::new(note);
-                            match nb.get_note(&notebook, &note)? {
-                                Some(value) => value,
-                                None => {
-                                    return Err(anyhow::format_err!(
-                                        "Failed to find note {} in notebook {}",
-                                        note.get_filename().blue(),
-                                        notebook.get_name().blue()
-                                    ));
-                                }
-                            }
-                        }
-
+                    let note = NoteFilename::new(note);
+                    let mut note = match nb.get_note(&notebook, &note)? {
+                        Some(value) => value,
                         None => {
-                            return Err(anyhow::format_err!("A note has to be provided!"));
+                            return Err(anyhow::format_err!(
+                                "Failed to find note {} in notebook {}",
+                                note.get_filename().blue(),
+                                notebook.get_name().blue()
+                            ));
                         }
                     };
                     let mut tags: Vec<String> = note.get_metadata().get_tags().to_vec();
@@ -560,12 +562,12 @@ pub fn main() -> anyhow::Result<()> {
             }
         }
         ActionArgs::Search {
-            notebook,
             title,
             filename,
             tags,
             content,
         } => {
+            let notebook = require_notebook()?;
             let notebook = match nb.get_notebook(&notebook)? {
                 Some(value) => value,
                 None => {

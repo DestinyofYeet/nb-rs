@@ -4,62 +4,50 @@ use crate::app::args::{ModifyArgs, SyncArgs};
 
 #[derive(Debug, Subcommand)]
 pub enum ActionArgs {
-    #[command(about = "Create a notebook or a note", visible_aliases=["c"])]
+    #[command(about = "Create a notebook or a note", visible_aliases=["c"], override_usage = "nb-rs [OPTIONS] <NOTEBOOK> create [NOTE]")]
     Create {
-        #[arg(help = "The notebook to create")]
-        notebook: Option<String>,
-
-        #[arg(help = "The note to create")]
+        #[arg(help = "The note to create. Creates the notebook if omitted")]
         note: Option<String>,
     },
 
-    #[command(about = "Open a note", visible_aliases=["e", "edit"])]
+    #[command(about = "Open a note", visible_aliases=["e", "edit"], override_usage = "nb-rs [OPTIONS] <NOTEBOOK> open <NOTE>")]
     Open {
-        #[arg(help = "The notebook containing the note")]
-        notebook: String,
-
         #[arg(help = "The filename or title of the note")]
         note: String,
     },
 
-    #[command(about = "List all notes in a notebook or all notebooks", visible_aliases=["ls"])]
-    List {
-        #[arg(help = "The notebook to list all notes in")]
-        notebook: Option<String>,
-    },
+    #[command(about = "List all notes in a notebook or all notebooks if no notebook is given", visible_aliases=["ls"], override_usage = "nb-rs [OPTIONS] [NOTEBOOK] list")]
+    List {},
 
-    #[command(about = "Delete a note or notebook", visible_aliases=["del", "rm"])]
+    #[command(about = "Delete a note or notebook", visible_aliases=["del", "rm"], override_usage = "nb-rs [OPTIONS] <NOTEBOOK> delete [NOTE]")]
     Delete {
-        #[arg(help = "The notebook containing the note")]
-        notebook: String,
-
-        #[arg(help = "The filename or title of the note")]
+        #[arg(help = "The filename or title of the note. Deletes the notebook if omitted")]
         note: Option<String>,
     },
 
-    #[command(about = "Setup syncing")]
+    #[command(
+        about = "Setup syncing",
+        override_usage = "nb-rs [OPTIONS] <NOTEBOOK> sync <COMMAND>"
+    )]
     Sync {
-        #[arg(help = "The notebook to setup tracking on")]
-        notebook: String,
-
         #[command(subcommand)]
         action: SyncArgs,
     },
 
-    #[command(about = "Modify notes or notebook")]
+    #[command(
+        about = "Modify notes or notebook",
+        override_usage = "nb-rs [OPTIONS] <NOTEBOOK> modify <COMMAND>"
+    )]
     Modify {
-        #[arg(help = "The notebook to modify")]
-        notebook: String,
-
         #[command(subcommand)]
         action: ModifyArgs,
     },
 
-    #[command(about = "Search a note in a notebook")]
+    #[command(
+        about = "Search a note in a notebook",
+        override_usage = "nb-rs [OPTIONS] <NOTEBOOK> search [OPTIONS]"
+    )]
     Search {
-        #[arg(help = "The notebook to search in")]
-        notebook: String,
-
         #[arg(long, help = "The title of the note", group = "name")]
         title: Option<String>,
 

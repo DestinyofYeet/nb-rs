@@ -18,6 +18,25 @@ pub struct Args {
     #[arg(short, long, help = "Skip syncing")]
     pub no_sync: bool,
 
+    #[arg(help = "The notebook to operate on")]
+    pub notebook: Option<String>,
+
+    #[arg(
+        short = 'b',
+        long = "notebook",
+        value_name = "NOTEBOOK",
+        conflicts_with = "notebook",
+        help = "The notebook to operate on. Use this if the notebook is named like a command"
+    )]
+    pub notebook_opt: Option<String>,
+
     #[command(subcommand)]
     pub action: ActionArgs,
+}
+
+impl Args {
+    /// The notebook given either positionally or via `-b/--notebook`.
+    pub fn get_notebook(&self) -> Option<&String> {
+        self.notebook.as_ref().or(self.notebook_opt.as_ref())
+    }
 }
