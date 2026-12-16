@@ -31,12 +31,138 @@ fn print_version() {
     println!("Compiled at git rev {}", GIT_REV.blue());
 }
 
+/// Returns the index of the first positional token of `argv`, skipping
+/// top-level options and the values of options that take one.
+fn first_positional(argv: &[String]) -> Option<usize> {
+    let cmd = Args::command();
+    let takes_value = |arg: &clap::Arg| arg.get_action().takes_values();
+
+    let mut skip_next = false;
+    for (i, token) in argv.iter().enumerate() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+
+        if token == "--" {
+            return None;
+        }
+
+        if let Some(long) = token.strip_prefix("--") {
+            if !long.contains('=') {
+                skip_next = cmd
+                    .get_arguments()
+                    .any(|arg| arg.get_long() == Some(long) && takes_value(arg));
+            }
+            continue;
+        }
+
+        if let Some(shorts) = token.strip_prefix('-')
+            && !shorts.is_empty()
+        {
+            for (pos, short) in shorts.char_indices() {
+                if cmd
+                    .get_arguments()
+                    .any(|arg| arg.get_short() == Some(short) && takes_value(arg))
+                {
+                    // The value is either attached (`-Dpath`) or the next token.
+                    skip_next = pos + short.len_utf8() == shorts.len();
+                    break;
+                }
+            }
+            continue;
+        }
+
+        return Some(i);
+    }
+
+    None
+}
+
+/// Whether `token` is the name or an alias of a top-level command.
+fn is_command(token: &str) -> bool {
+    is_subcommand_of(&Args::command(), token)
+}
+
+/// Whether `token` is the name or an alias of a direct subcommand of `cmd`.
+fn is_subcommand_of(cmd: &clap::Command, token: &str) -> bool {
+    cmd.get_subcommands()
+        .any(|sub| sub.get_name() == token || sub.get_all_aliases().any(|a| a == token))
+}
+
+fn shell_quote(token: &str) -> String {
+    if !token.is_empty()
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@+,".contains(c))
+    {
+        token.to_string()
+    } else {
+        format!("'{}'", token.replace('\'', "'\\''"))
+    }
+}
+
+fn missing_notebook_error(
+    command_name: &str,
+    notebook_exists: impl Fn(&str) -> bool,
+) -> anyhow::Error {
+    let mut message = format!(
+        "No notebook given for the command {}.\nUsage: nb-rs <notebook> {} ...",
+        command_name.blue(),
+        command_name
+    );
+
+    // Arguments that are not valid UTF-8 cannot be suggested back verbatim.
+    let argv: Option<Vec<String>> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().ok())
+        .collect();
+
+    // With no notebook given, the first positional token is the command. If the
+    // token right after it is another command, not one of this command's own
+    // subcommands, and a notebook with the first token's name exists, the first
+    // token was most likely meant as the notebook.
+    let hint = argv.as_ref().and_then(|argv| {
+        let index = first_positional(argv)?;
+        let next = argv.get(index + 1)?;
+
+        let own_subcommand = Args::command()
+            .find_subcommand(command_name)
+            .is_some_and(|cmd| is_subcommand_of(cmd, next));
+
+        let token = &argv[index];
+
+        (!next.starts_with('-') && is_command(next) && !own_subcommand && notebook_exists(token))
+            .then_some((index, token))
+    });
+
+    if let (Some(argv), Some((index, token))) = (&argv, hint) {
+        let mut suggestion: Vec<String> = argv.iter().map(|t| shell_quote(t)).collect();
+        suggestion.splice(index..=index, ["-b".to_string(), shell_quote(token)]);
+
+        let read_as = if *token == command_name {
+            format!("the command {}", command_name.blue())
+        } else {
+            format!("an alias of the command {}", command_name.blue())
+        };
+
+        message.push_str(&format!(
+            "\n\n{} was read as {read_as}. To use the notebook {} instead, pass it with -b:\n{}",
+            token.blue(),
+            token.blue(),
+            format!("nb-rs {}", suggestion.join(" ")).green()
+        ));
+    }
+
+    anyhow::format_err!(message)
+}
+
 pub fn main() -> anyhow::Result<()> {
     let arg_matches = match Args::command().try_get_matches() {
         Ok(value) => value,
         Err(e) => {
             if e.kind() == ErrorKind::MissingSubcommand
-                && std::env::args().any(|a| a == "--version")
+                && std::env::args_os().any(|a| a == "--version")
             {
                 print_version();
                 return Ok(());
@@ -80,11 +206,16 @@ pub fn main() -> anyhow::Result<()> {
 
     let notebook_arg = args.get_notebook().cloned();
 
+    let command_name = arg_matches
+        .subcommand_name()
+        .unwrap_or_default()
+        .to_string();
+
     let require_notebook = || match &notebook_arg {
         Some(notebook) => Ok(notebook.clone()),
-        None => Err(anyhow::format_err!(
-            "A notebook has to be provided: nb-rs <notebook> <command> or nb-rs -b <notebook> <command>"
-        )),
+        None => Err(missing_notebook_error(&command_name, |name| {
+            matches!(nb.get_notebook(name), Ok(Some(_)))
+        })),
     };
 
     match args.action {
